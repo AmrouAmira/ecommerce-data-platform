@@ -1,0 +1,27 @@
+# E-commerce Data Engineering Platform Configuration
+
+project:
+  name: "ecommerce-data-platform"
+  version: "0.1.0"
+  env: "local"
+
+paths:
+  raw_data_dir: "data/raw"
+  bronze_data_dir: "data/bronze"
+  silver_data_dir: "data/silver"
+  gold_data_dir: "data/gold"
+
+data_generation:
+  seed: 42
+  orders_count: 1000
+  customers_count: 200
+  products_count: 50
+  anomaly_rate: 0.03 # 3% anomalies injected for testing quality rules
+
+spark:
+  app_name: "EcommercePlatform"
+  master: "local[*]"
+  log_level: "WARN"
+  driver_memory: "2g"
+  sql:
+    shuffle_partitions: 4
