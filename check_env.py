@@ -100,7 +100,12 @@ def check_hadoop_windows() -> bool:
         return True
 
     hadoop_home = os.environ.get("HADOOP_HOME")
-    print(f"[*] HADOOP_HOME : {hadoop_home if hadoop_home else 'Not set'}")
+    project_hadoop = os.path.join(os.path.dirname(__file__), "hadoop")
+    if not hadoop_home and os.path.exists(project_hadoop):
+        hadoop_home = project_hadoop
+        print(f"[*] HADOOP_HOME : Local repository path detected ({hadoop_home})")
+    else:
+        print(f"[*] HADOOP_HOME : {hadoop_home if hadoop_home else 'Not set'}")
 
     winutils_found = False
     if hadoop_home:
@@ -215,3 +220,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

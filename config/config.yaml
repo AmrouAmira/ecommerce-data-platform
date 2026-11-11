@@ -25,3 +25,4 @@ spark:
   driver_memory: "2g"
   sql:
     shuffle_partitions: 4
+

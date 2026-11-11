@@ -14,3 +14,4 @@ pytest-cov>=4.1.0
 
 # Optional synthetic data helper
 faker>=20.0.0
+

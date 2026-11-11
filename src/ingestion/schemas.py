@@ -69,3 +69,4 @@ SCHEMAS = {
 def get_bronze_schema(base_schema: StructType) -> StructType:
     """Return schema enriched with Bronze audit metadata fields."""
     return StructType(list(base_schema.fields) + BRONZE_METADATA_FIELDS)
+
