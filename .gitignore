@@ -49,3 +49,6 @@ derby.log
 spark-warehouse/
 *.parquet.crc
 ._SUCCESS.crc
+hadoop/
+
+
