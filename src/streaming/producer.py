@@ -9,7 +9,7 @@ Generates continuous e-commerce user activity events:
 """
 
 import argparse
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import logging
@@ -50,13 +50,17 @@ def generate_single_event(
     anomaly_rate: float,
     products_count: int = 50,
     customers_count: int = 200,
+    base_time: Optional[datetime] = None,
 ) -> Tuple[str, bool, Optional[str]]:
     """
     Generate an event dictionary (or malformed payload).
     Returns (payload_string, is_anomaly, anomaly_type)
     """
     event_id = f"EVT-{event_seq:08d}"
-    now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    if base_time is None:
+        now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    else:
+        now_utc = base_time.strftime("%Y-%m-%d %H:%M:%S")
 
     # Controlled anomaly injection
     if random.random() < anomaly_rate:
@@ -143,10 +147,16 @@ def run_producer(
 
     batch_file_events = []
     file_batch_counter = 1
+    # Base timestamp stepping forward by 1 minute per batch of 10 events
+    # to allow streaming window state & watermark advancement
+    base_sim_time = datetime(2026, 11, 15, 10, 0, 0, tzinfo=timezone.utc)
 
     try:
         for seq in range(1, total_events + 1):
-            payload_str, is_anomaly, anomaly_kind = generate_single_event(seq, anomaly_rate)
+            event_ts = base_sim_time + timedelta(minutes=(seq - 1) // 10)
+            payload_str, is_anomaly, anomaly_kind = generate_single_event(
+                seq, anomaly_rate, base_time=event_ts
+            )
             metrics["total_generated"] += 1
             if is_anomaly:
                 metrics["anomalies"] += 1
