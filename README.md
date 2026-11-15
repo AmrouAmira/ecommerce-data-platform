@@ -7,9 +7,9 @@ A modular, production-ready Proof of Concept (PoC) for an end-to-end data platfo
 The goal of this platform is to reliably ingest, transform, validate, and serve e-commerce transactional data using modern data engineering patterns.
 
 ### Architecture Priorities
-- **P0 (Critical Baseline)**: Batch pipeline (CSV $\to$ Bronze $\to$ Silver $\to$ Gold Parquet) $\to$ PostgreSQL serving layer + Automated unit/data tests + Complete documentation.
-- **P1 (Orchestration & Observability)**: Apache Airflow DAG scheduling, structured logging, row counting, and data quality metrics.
-- **P2 (Near-Real-Time & Packaging)**: Apache Kafka event producer + Spark Structured Streaming ingestion demo + Docker containerization.
+- **P0 (Critical Baseline - Weeks 1 & 2)**: Complete batch pipeline (CSV $\to$ Bronze $\to$ Silver $\to$ Gold Parquet $\to$ PostgreSQL / Relational DB) + Automated unit & integration tests + Full observability.
+- **P1 (Orchestration & Observability - Week 3)**: Apache Airflow DAG scheduling, structured logging, row counting, and data quality metrics.
+- **P2 (Near-Real-Time & Packaging - Week 4)**: Apache Kafka event producer + Spark Structured Streaming ingestion demo + Docker containerization.
 
 > **Rule**: Batch consistency and data quality always take precedence over streaming or orchestration extensions.
 
@@ -26,58 +26,74 @@ The platform implements a multi-hop Medallion Architecture:
       ┌──────────────┐
       │ Raw (Landing)│  data/raw/*.csv
       └──────┬───────┘
-             │ Ingestion with explicit schemas + metadata (ingestion_ts, source_file)
+             │ Ingestion with explicit PySpark schemas + metadata (ingestion_ts, source_file)
              ▼
       ┌──────────────┐
       │    Bronze    │  data/bronze/<entity>/*.parquet
       └──────┬───────┘  Append-only, immutable raw history in Parquet
-             │ Cleaning, deduplication, schema validation, anomaly quarantine
+             │
+             │ Cleaning, deduplication (latest ingestion_ts), quality rules & quarantine
+             ▼
+      ┌──────────────┐  --> Rejected records with reject_reason:
+      │    Silver    │      data/silver/rejects/<entity>/*.parquet
+      └──────┬───────┘  Cleaned, validated, normalized tabular data: data/silver/<entity>/*.parquet
+             │
+             │ Analytical aggregations, business metrics & star modeling
              ▼
       ┌──────────────┐
-      │    Silver    │  data/silver/<entity>/*.parquet
-      └──────┬───────┘  Cleaned, validated, normalized tabular data
-             │ Aggregations, business metrics, star-schema modeling
+      │     Gold     │  data/gold/<mart>/*.parquet
+      └──────┬───────┘  Curated analytical datamarts (daily sales, product performance, order status)
+             │
+             │ Idempotent relational loading (TRUNCATE + batch insert)
              ▼
       ┌──────────────┐
-      │     Gold     │  data/gold/<metric>/*.parquet  -->  PostgreSQL
-      └──────────────┘  Curated analytical datamarts for reporting and BI
+      │  PostgreSQL  │  gold_daily_sales, gold_product_performance, gold_order_status
+      └──────────────┘  Serving layer for BI dashboards and analytical queries
 ```
 
-### Layer Details
-1. **Raw Layer (`data/raw/`)**:
-   - Source CSV files (`customers`, `products`, `orders`, `order_items`).
-   - May contain malformed rows, duplicates, or negative values.
-2. **Bronze Layer (`data/bronze/`)**:
-   - Format: Apache Parquet.
-   - Preserves source fidelity without silent drops.
-   - Enriches each record with audit metadata: `ingestion_ts` (UTC timestamp) and `source_file` (origin filename).
-3. **Silver Layer (`data/silver/`)**:
-   - Deduplicated, typed, and validated.
-   - Rejections and anomalies are flagged or routed to quarantine, never discarded silently.
-4. **Gold Layer (`data/gold/` & PostgreSQL)**:
-   - Aggregated business marts (daily sales, customer lifetime value, top categories).
-   - Exported to PostgreSQL tables for downstream analytics and BI queries.
+---
+
+## 3. Data Quality & Business Rules Catalogue
+
+| Entity | Quality Rule / Constraint | Threshold / Condition | Action on Failure |
+|---|---|---|---|
+| **All** | Primary Key Uniqueness | Unique PK per entity | Deduplicate: keep latest `ingestion_ts`, route older duplicates to `rejects/` (`duplicate_record`) |
+| **All** | Non-Null Primary Key | `PK IS NOT NULL AND PK != ''` | Route to `rejects/` (`null_or_empty_pk`) |
+| **Orders** | Valid ISO Order Date | ISO timestamp `yyyy-MM-dd HH:mm:ss` | Route to `rejects/` (`invalid_or_missing_order_date`) |
+| **Orders** | Positive Total Amount | `total_amount > 0` | Route to `rejects/` (`negative_or_zero_amount`) |
+| **Orders** | Allowed Order Status | In `['COMPLETED', 'PENDING', 'CANCELLED', 'SHIPPED', 'REFUNDED']` | Route to `rejects/` (`invalid_order_status`) |
+| **Orders** | Customer Referential Integrity | `customer_id` must exist in Silver `customers` | Route to `rejects/` (`orphan_customer_id`) |
+| **Order Items** | Composite Key Uniqueness | Unique `(order_id, product_id)` | Route older duplicates to `rejects/` (`duplicate_record`) |
+| **Order Items** | Positive Quantity | `quantity > 0` | Route to `rejects/` (`negative_or_zero_quantity`) |
+| **Order Items** | Non-Negative Unit Price | `unit_price >= 0` | Route to `rejects/` (`negative_unit_price`) |
+| **Order Items** | Order Referential Integrity | `order_id` must exist in Silver `orders` | Route to `rejects/` (`orphan_order_id`) |
+| **Order Items** | Product Referential Integrity | `product_id` must exist in Silver `products` | Route to `rejects/` (`orphan_product_id`) |
+
+### Missing Values Policy (Documented Imputations)
+- `customers.country` : Imputed with `'UNKNOWN'` if missing or empty.
+- `products.category` : Imputed with `'Uncategorized'` if missing or empty.
+- `products.product_name` : Imputed with `'Unknown Product'` if missing.
+- `orders.status` : Imputed with `'PENDING'` if missing.
+- `order_items.quantity`, `unit_price` : **Strictly required** (no silent imputation; invalid values rejected).
 
 ---
 
-## 3. Acceptance Criteria (Phase 1)
+## 4. Gold Layer Datamarts & Revenue Logic
 
-1. **Determinism & Reproducibility**:
-   - Synthetic data generation uses a fixed seed (`42`) and configurable volumes.
-2. **Explicit PySpark Schemas**:
-   - No automatic schema inference (`inferSchema=False`). All types (`StructType`) are strictly defined.
-3. **Auditability & Observability**:
-   - Every processing step reports exact metrics: rows read, rows written, rows quarantined/rejected.
-   - No silent data modifications or deletions.
-4. **Environment Portability**:
-   - Clean execution on Windows workstations via Python 3.11+, OpenJDK 17+, and PySpark.
-   - Containerized dependencies (PostgreSQL, Kafka, Airflow) via Docker Desktop / WSL2.
-5. **Automated Testing**:
-   - Unit tests covering ingestion, schema adherence, and row count reconciliations executed via `pytest`.
+1. `gold_daily_sales (date, order_count, revenue)`
+2. `gold_product_performance (product_id, product_name, category, quantity_sold, revenue)`
+3. `gold_order_status (status, order_count, total_amount)`
+
+### Revenue Definition & Architectural Justification
+- **Source of Truth**: Line-item calculation $\text{SUM}(\text{quantity} \times \text{unit_price})$ on orders with eligible status (`COMPLETED`, `SHIPPED`).
+- **Justification**:
+  1. *Cross-Mart Mathematical Identity*: Guarantees that total revenue in `gold_daily_sales` perfectly matches total revenue in `gold_product_performance` ($\Delta = 0.00$).
+  2. *Granular Auditability*: Line items reflect actual product prices sold and avoid order header inconsistencies.
+  3. *Reconciliation Control*: `orders.total_amount` is preserved in `gold_order_status` for cross-layer variance auditing.
 
 ---
 
-## 4. Repository Structure
+## 5. Repository Structure
 
 ```text
 Ecommerce_Data_Engineering/
@@ -85,22 +101,36 @@ Ecommerce_Data_Engineering/
 │   └── config.yaml             # Central project configuration
 ├── data/
 │   ├── raw/                    # Raw CSV landing zone
-│   ├── bronze/                 # Bronze Parquet (with audit metadata)
+│   ├── bronze/                 # Bronze Parquet (raw fidelity + audit metadata)
 │   ├── silver/                 # Silver cleaned Parquet
-│   └── gold/                   # Gold aggregated Parquet
+│   │   └── rejects/            # Quarantined invalid records with reject_reason
+│   └── gold/                   # Gold aggregated analytical datamarts
+├── hadoop/bin/                 # Windows local Hadoop native binaries (winutils.exe, hadoop.dll)
+├── sql/
+│   ├── schema.sql              # DDL for Gold tables (PostgreSQL / SQLite)
+│   └── queries.sql             # Analytical and reconciliation queries
 ├── src/
-│   ├── ingestion/              # Data generation, schemas, and Bronze ingestion
+│   ├── ingestion/              # Data generation, schemas, Bronze ingestion
 │   │   ├── generate_data.py
 │   │   ├── schemas.py
 │   │   └── ingest_bronze.py
-│   ├── transformations/        # Silver and Gold transformations
-│   ├── quality/                # Great Expectations / schema validation rules
-│   └── streaming/              # Kafka producer & Spark Structured Streaming
-├── sql/                        # DDL and analytical SQL queries
-├── dags/                       # Apache Airflow DAG definitions
-├── tests/                      # pytest test suite
-├── docs/                       # Architecture diagrams & documentation
-├── .env.example                # Sample environment variables (no committed secrets)
+│   ├── transformations/        # Silver cleaning and Gold aggregations
+│   │   ├── silver.py
+│   │   └── gold.py
+│   ├── quality/                # Quality validation rules & quarantine
+│   │   └── rules.py
+│   ├── loading/                # Idempotent relational database loader
+│   │   └── load_postgres.py
+│   ├── streaming/              # Kafka producer & Structured Streaming (P2)
+│   └── utils/                  # PySpark factory & Windows compatibility
+│       └── spark_session.py
+├── tests/                      # Pytest automated test suite
+│   ├── test_ingestion.py
+│   ├── test_quality.py
+│   └── test_end_to_end.py
+├── run_pipeline.py             # End-to-end batch pipeline orchestrator
+├── check_env.py                # Environment health check script
+├── .env.example                # Sample environment variables template
 ├── .gitignore                  # Git ignore rules
 ├── requirements.txt            # Python dependencies
 └── README.md                   # Project documentation
@@ -108,49 +138,70 @@ Ecommerce_Data_Engineering/
 
 ---
 
-## 5. Quickstart Guide (Local Windows Environment)
+## 6. Quickstart Guide (Local Windows Execution)
 
 ### Prerequisites
 - Python 3.10+ (tested on Python 3.11)
-- Java OpenJDK 11 or 17 (set `JAVA_HOME`)
-- PySpark 3.5+
-- Docker Desktop (recommended for PostgreSQL, Airflow, Kafka)
+- Java OpenJDK 11 or 17 (tested on Temurin-17)
+- Local Hadoop binaries (`winutils.exe` and `hadoop.dll` automatically configured in `hadoop/bin`)
+- PostgreSQL (or automated SQLite fallback mode)
 
-### Setup Instructions
-1. **Clone the repository and navigate into it**:
-   ```bash
-   git clone <repo_url>
-   cd Ecommerce_Data_Engineering
-   ```
+### 1. Execute Complete End-to-End Batch Pipeline
+To run the full pipeline (Ingestion $\to$ Silver $\to$ Gold $\to$ Database) with measured performance:
+```powershell
+.\.venv\Scripts\python.exe run_pipeline.py
+```
 
-2. **Create and activate a virtual environment**:
-   ```powershell
-   python -m venv .venv
-   .\.venv\Scripts\Activate.ps1
-   ```
+### 2. Execute Pipeline Steps Individually
 
-3. **Install dependencies**:
-   ```powershell
-   pip install -r requirements.txt
-   ```
+- **Generate synthetic CSV data with controlled anomalies**:
+  ```powershell
+  .\.venv\Scripts\python.exe src/ingestion/generate_data.py --orders 500 --customers 100 --products 30
+  ```
 
-4. **Verify environment health**:
-   ```powershell
-   python check_env.py
-   ```
+- **Ingest CSV to Bronze (Parquet + metadata)**:
+  ```powershell
+  .\.venv\Scripts\python.exe src/ingestion/ingest_bronze.py
+  ```
 
-5. **Generate synthetic dataset**:
-   ```powershell
-   python src/ingestion/generate_data.py
-   ```
+- **Run Silver cleaning & quality quarantine**:
+  ```powershell
+  .\.venv\Scripts\python.exe src/transformations/silver.py
+  ```
 
-6. **Run Bronze ingestion**:
-   ```powershell
-   python src/ingestion/ingest_bronze.py
-   ```
+- **Build Gold analytical datamarts**:
+  ```powershell
+  .\.venv\Scripts\python.exe src/transformations/gold.py
+  ```
 
-7. **Run test suite**:
-   ```powershell
-   pytest tests/
-   ```
+- **Load Gold datamarts into database (PostgreSQL or SQLite)**:
+  ```powershell
+  # PostgreSQL (configured in .env):
+  .\.venv\Scripts\python.exe src/loading/load_postgres.py
 
+  # SQLite fallback:
+  .\.venv\Scripts\python.exe src/loading/load_postgres.py --sqlite ecommerce.db
+  ```
+
+### 3. Run Automated Tests
+```powershell
+.\.venv\Scripts\python.exe -m pytest tests/ -v
+```
+
+---
+
+## 7. Troubleshooting Guide (Windows Specifics)
+
+1. **Hadoop Winutils (`RawLocalFileSystem.setPermission`)**:
+   - PySpark on Windows requires `winutils.exe` and `hadoop.dll` when writing Parquet directly to local NTFS disks.
+   - The project includes [`src/utils/spark_session.py`](file:///c:/Users/LENOVO/Desktop/Ecommerce_Data_Engineering/src/utils/spark_session.py) which automatically injects `./hadoop/bin` into `PATH` and sets `HADOOP_HOME`.
+2. **PostgreSQL Credentials**:
+   - Copy `.env.example` to `.env` and fill in your local PostgreSQL password:
+     ```ini
+     POSTGRES_HOST=localhost
+     POSTGRES_PORT=5432
+     POSTGRES_DB=ecommerce
+     POSTGRES_USER=postgres
+     POSTGRES_PASSWORD=your_password
+     ```
+   - If PostgreSQL is offline or credentials are not yet configured, [`load_postgres.py`](file:///c:/Users/LENOVO/Desktop/Ecommerce_Data_Engineering/src/loading/load_postgres.py) automatically provides a local SQLite database (`ecommerce.db`) so the full relational and SQL workflow remains verifiable.

@@ -137,3 +137,4 @@ def test_bronze_ingestion_anomaly_rejection(spark: SparkSession, tmp_path: Path)
     assert metrics["read"] == 2
     assert metrics["written"] == 1
     assert metrics["rejected"] == 1
+

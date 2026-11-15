@@ -182,3 +182,4 @@ def validate_order_items(
 
     all_rejects = duplicates_df.unionByName(invalid_df) if duplicates_df.count() > 0 else invalid_df
     return valid_df, all_rejects
+

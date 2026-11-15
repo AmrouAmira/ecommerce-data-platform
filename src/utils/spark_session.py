@@ -44,3 +44,4 @@ def get_spark_session(app_name: str = "EcommerceDataPlatform", master: str = "lo
 
     spark.sparkContext.setLogLevel("WARN")
     return spark
+
