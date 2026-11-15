@@ -28,17 +28,23 @@ except ImportError:
     AIRFLOW_AVAILABLE = False
     # Minimal mock classes for local environment validation when Airflow is running in Docker
     class DAG:
+        _current_dag = None
         def __init__(self, *args, **kwargs):
             self.dag_id = kwargs.get("dag_id", "mock_dag")
+            self.tasks = []
         def __enter__(self):
+            DAG._current_dag = self
             return self
         def __exit__(self, *args):
-            pass
+            DAG._current_dag = None
 
     class PythonOperator:
         def __init__(self, task_id, python_callable, **kwargs):
             self.task_id = task_id
             self.python_callable = python_callable
+            self.retries = kwargs.get("retries", 2)
+            if DAG._current_dag:
+                DAG._current_dag.tasks.append(self)
         def __rshift__(self, other):
             return other
 
