@@ -43,7 +43,9 @@ data/silver/*
 !data/silver/.gitkeep
 data/gold/*
 !data/gold/.gitkeep
+data/streaming/*
 data_processed/
+
 
 # Spark / Hadoop / Metastore
 metastore_db/

@@ -12,6 +12,7 @@ sqlalchemy>=2.0.0
 pytest>=7.4.0
 pytest-cov>=4.1.0
 
-# Optional synthetic data helper
-faker>=20.0.0
+# Streaming & Messaging (P2)
+kafka-python-ng>=2.2.0
+
 
