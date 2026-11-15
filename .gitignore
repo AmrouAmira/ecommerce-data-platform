@@ -20,6 +20,8 @@ htmlcov/
 # Environment secrets
 .env
 !.env.example
+*.db
+
 
 # IDE
 .vscode/
