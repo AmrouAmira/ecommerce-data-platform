@@ -99,12 +99,21 @@ The platform implements a multi-hop Medallion Architecture:
 Ecommerce_Data_Engineering/
 ├── config/
 │   └── config.yaml             # Central project configuration
+├── dags/
+│   └── ecommerce_pipeline_dag.py # Airflow DAG (P1 orchestration)
 ├── data/
 │   ├── raw/                    # Raw CSV landing zone
 │   ├── bronze/                 # Bronze Parquet (raw fidelity + audit metadata)
 │   ├── silver/                 # Silver cleaned Parquet
 │   │   └── rejects/            # Quarantined invalid records with reject_reason
-│   └── gold/                   # Gold aggregated analytical datamarts
+│   ├── gold/                   # Gold aggregated analytical datamarts
+│   └── streaming/              # Kafka / Simulated streaming raw & aggregated Parquet sinks
+│       ├── events_raw/
+│       ├── events_aggregated/
+│       └── checkpoints/
+├── docs/
+│   ├── dag_architecture.md     # Airflow DAG topology & task specifications
+│   └── recovery_procedure.md   # Failure recovery guide & operator runbook
 ├── hadoop/bin/                 # Windows local Hadoop native binaries (winutils.exe, hadoop.dll)
 ├── sql/
 │   ├── schema.sql              # DDL for Gold tables (PostgreSQL / SQLite)
@@ -121,13 +130,19 @@ Ecommerce_Data_Engineering/
 │   │   └── rules.py
 │   ├── loading/                # Idempotent relational database loader
 │   │   └── load_postgres.py
-│   ├── streaming/              # Kafka producer & Structured Streaming (P2)
+│   ├── streaming/              # Kafka producer & Structured Streaming consumer
+│   │   ├── producer.py
+│   │   └── consumer.py
 │   └── utils/                  # PySpark factory & Windows compatibility
 │       └── spark_session.py
-├── tests/                      # Pytest automated test suite
+├── tests/                      # Pytest automated test suite (17 tests)
 │   ├── test_ingestion.py
 │   ├── test_quality.py
-│   └── test_end_to_end.py
+│   ├── test_end_to_end.py
+│   ├── test_dag_failure_recovery.py
+│   └── test_streaming.py
+├── docker-compose.yml          # Containerized Airflow + PostgreSQL + Kafka (KRaft)
+├── Dockerfile                  # Airflow image with Java OpenJDK 17 & PySpark
 ├── run_pipeline.py             # End-to-end batch pipeline orchestrator
 ├── check_env.py                # Environment health check script
 ├── .env.example                # Sample environment variables template
@@ -138,7 +153,63 @@ Ecommerce_Data_Engineering/
 
 ---
 
-## 6. Quickstart Guide (Local Windows Execution)
+## 6. Airflow Orchestration & Docker Stack (P1)
+
+Batch orchestration is scheduled with Apache Airflow 2.9 in [`dags/ecommerce_pipeline_dag.py`](file:///c:/Users/LENOVO/Desktop/Ecommerce_Data_Engineering/dags/ecommerce_pipeline_dag.py).
+
+### Linear DAG Task Pipeline
+```
+check_input_files ──> ingest_bronze ──> transform_silver ──> build_gold ──> load_postgres ──> quality_report
+```
+
+- **Schedule**: `@daily` (`catchup=False`).
+- **Resilience**: Configured with automatic retries (`retries=2`, `retry_delay=2 minutes`).
+- **Failure Recovery**: Documented runbook with step-by-step UI actions in [`docs/recovery_procedure.md`](file:///c:/Users/LENOVO/Desktop/Ecommerce_Data_Engineering/docs/recovery_procedure.md).
+
+### Launching with Docker Compose
+```powershell
+# 1. Initialize environment & database migrations
+docker compose up airflow-init
+
+# 2. Start services (PostgreSQL, Airflow Webserver/Scheduler, Kafka KRaft)
+docker compose up -d
+
+# 3. Open Airflow Web UI
+# URL: http://localhost:8080 (credentials: airflow / airflow)
+```
+
+---
+
+## 7. Real-Time Streaming Demo (P2: Kafka & Spark Structured Streaming)
+
+The streaming pipeline ingests synthetic user actions (`view`, `add_to_cart`, `purchase`, `search`, `remove_from_cart`) with fault-tolerant checkpointing and controlled anomaly injection (~5%).
+
+### Producer (`src/streaming/producer.py`)
+- Publishes JSON event payloads to Kafka topic `stream_events` (or simulated directory `data/streaming/events_raw`).
+- Command:
+  ```powershell
+  # Simulated file-based stream:
+  .\.venv\Scripts\python.exe src/streaming/producer.py --simulate --total-events 60 --events-per-second 50
+
+  # Kafka cluster stream:
+  .\.venv\Scripts\python.exe src/streaming/producer.py --bootstrap-servers localhost:9094 --total-events 500
+  ```
+
+### Consumer (`src/streaming/consumer.py`)
+- Reads stream, validates against strict `EVENT_SCHEMA`, discards malformed payloads, and aggregates event counts over tumbling 1-minute windows with watermarking.
+- Appends results into Parquet sink with state checkpointing.
+- Command:
+  ```powershell
+  # Process stream in micro-batch mode:
+  .\.venv\Scripts\python.exe src/streaming/consumer.py --simulate-dir data/streaming/events_raw --trigger-once
+
+  # Verify aggregated output records:
+  .\.venv\Scripts\python.exe src/streaming/consumer.py --verify-only
+  ```
+
+---
+
+## 8. Quickstart Guide (Local Windows Execution)
 
 ### Prerequisites
 - Python 3.10+ (tested on Python 3.11)
@@ -185,12 +256,13 @@ To run the full pipeline (Ingestion $\to$ Silver $\to$ Gold $\to$ Database) with
 
 ### 3. Run Automated Tests
 ```powershell
+# Run all 17 automated tests
 .\.venv\Scripts\python.exe -m pytest tests/ -v
 ```
 
 ---
 
-## 7. Troubleshooting Guide (Windows Specifics)
+## 9. Troubleshooting Guide (Windows Specifics)
 
 1. **Hadoop Winutils (`RawLocalFileSystem.setPermission`)**:
    - PySpark on Windows requires `winutils.exe` and `hadoop.dll` when writing Parquet directly to local NTFS disks.
@@ -205,3 +277,6 @@ To run the full pipeline (Ingestion $\to$ Silver $\to$ Gold $\to$ Database) with
      POSTGRES_PASSWORD=your_password
      ```
    - If PostgreSQL is offline or credentials are not yet configured, [`load_postgres.py`](file:///c:/Users/LENOVO/Desktop/Ecommerce_Data_Engineering/src/loading/load_postgres.py) automatically provides a local SQLite database (`ecommerce.db`) so the full relational and SQL workflow remains verifiable.
+3. **Kafka & Airflow Local Execution**:
+   - Under native Windows, Docker Compose is recommended for hosting Apache Airflow and Kafka in KRaft mode (no Zookeeper required).
+   - In environments where Docker is unavailable, the platform provides fallback simulation modes (`--simulate` in `producer.py` and direct execution in `consumer.py`), and test mocks in `tests/test_dag_failure_recovery.py`.
