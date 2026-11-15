@@ -52,5 +52,7 @@ spark-warehouse/
 *.parquet.crc
 ._SUCCESS.crc
 hadoop/
+logs/
+
 
 
