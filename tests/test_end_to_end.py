@@ -104,3 +104,4 @@ def test_end_to_end_pipeline(spark: SparkSession, tmp_path: Path):
     assert db_metrics["gold_product_performance"]["verified"] is True
     assert db_metrics["gold_order_status"]["verified"] is True
     assert abs(db_metrics["gold_daily_sales"]["revenue"] - daily_rev) < 0.01
+
