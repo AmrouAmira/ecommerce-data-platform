@@ -38,6 +38,7 @@ if str(PROJECT_ROOT) not in sys.path:
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
+from src.utils.config import get_config
 from src.utils.spark_session import get_spark_session
 
 logging.basicConfig(
@@ -50,17 +51,8 @@ REVENUE_ELIGIBLE_STATUSES = ["COMPLETED", "SHIPPED"]
 
 
 def load_config(config_path: str = "config/config.yaml") -> dict:
-    """Load configuration with safe defaults."""
-    cfg_file = Path(config_path)
-    if cfg_file.exists():
-        with open(cfg_file, "r", encoding="utf-8") as f:
-            return yaml.safe_load(f) or {}
-    return {
-        "paths": {
-            "silver_data_dir": "data/silver",
-            "gold_data_dir": "data/gold",
-        }
-    }
+    """Load configuration with safe defaults via central utility."""
+    return get_config(config_path)
 
 
 def build_daily_sales(df_orders: DataFrame, df_order_items: DataFrame) -> DataFrame:

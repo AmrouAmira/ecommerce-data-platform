@@ -32,6 +32,7 @@ from src.quality.rules import (
     validate_orders,
     validate_products,
 )
+from src.utils.config import get_config
 from src.utils.spark_session import get_spark_session
 
 logging.basicConfig(
@@ -42,17 +43,8 @@ logger = logging.getLogger("silver_pipeline")
 
 
 def load_config(config_path: str = "config/config.yaml") -> dict:
-    """Load configuration with safe defaults."""
-    cfg_file = Path(config_path)
-    if cfg_file.exists():
-        with open(cfg_file, "r", encoding="utf-8") as f:
-            return yaml.safe_load(f) or {}
-    return {
-        "paths": {
-            "bronze_data_dir": "data/bronze",
-            "silver_data_dir": "data/silver",
-        }
-    }
+    """Load configuration with safe defaults via central utility."""
+    return get_config(config_path)
 
 
 def clean_customers(df_bronze: DataFrame) -> DataFrame:

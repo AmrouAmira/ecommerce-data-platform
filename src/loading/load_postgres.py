@@ -23,11 +23,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 import pandas as pd
 
-try:
-    from dotenv import load_dotenv
-    load_dotenv()
-except ImportError:
-    pass
+from src.utils.config import get_config
 
 try:
     import psycopg2
@@ -75,11 +71,13 @@ def get_db_connection(use_sqlite: Optional[str] = None):
         conn = sqlite3.connect(use_sqlite)
         return conn, "sqlite"
 
-    host = os.getenv("POSTGRES_HOST", "localhost")
-    port = int(os.getenv("POSTGRES_PORT", "5432"))
-    dbname = os.getenv("POSTGRES_DB", "ecommerce")
-    user = os.getenv("POSTGRES_USER", "postgres")
-    password = os.getenv("POSTGRES_PASSWORD", "postgres")
+    cfg = get_config()
+    db_cfg = cfg.get("database", {})
+    host = db_cfg.get("host", "localhost")
+    port = int(db_cfg.get("port", 5432))
+    dbname = db_cfg.get("name", "ecommerce")
+    user = db_cfg.get("user", "postgres")
+    password = db_cfg.get("password", "postgres")
 
     if not PSYCOPG2_AVAILABLE:
         raise RuntimeError("psycopg2 is not installed. Install with: pip install psycopg2-binary")

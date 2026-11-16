@@ -24,6 +24,7 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
 from src.ingestion.schemas import SCHEMAS
+from src.utils.config import get_config
 from src.utils.spark_session import get_spark_session
 
 logging.basicConfig(
@@ -41,17 +42,8 @@ PRIMARY_KEYS = {
 
 
 def load_config(config_path: str = "config/config.yaml") -> dict:
-    """Load project configuration safely with fallback defaults."""
-    cfg_file = Path(config_path)
-    if cfg_file.exists():
-        with open(cfg_file, "r", encoding="utf-8") as f:
-            return yaml.safe_load(f) or {}
-    return {
-        "paths": {
-            "raw_data_dir": "data/raw",
-            "bronze_data_dir": "data/bronze",
-        }
-    }
+    """Load project configuration via centralized config utility."""
+    return get_config(config_path)
 
 
 def ingest_entity(

@@ -9,14 +9,34 @@ paths:
   raw_data_dir: "data/raw"
   bronze_data_dir: "data/bronze"
   silver_data_dir: "data/silver"
+  rejects_data_dir: "data/silver/rejects"
   gold_data_dir: "data/gold"
+  streaming_raw_dir: "data/streaming/events_raw"
+  streaming_aggregated_dir: "data/streaming/events_aggregated"
+  streaming_checkpoints_dir: "data/streaming/checkpoints"
+
+database:
+  host: "${POSTGRES_HOST:-localhost}"
+  port: "${POSTGRES_PORT:-5432}"
+  name: "${POSTGRES_DB:-ecommerce}"
+  user: "${POSTGRES_USER:-postgres}"
+  password: "${POSTGRES_PASSWORD:-postgres}"
+  schema_file: "sql/schema.sql"
+  sqlite_fallback_file: "ecommerce.db"
 
 data_generation:
   seed: 42
-  orders_count: 1000
-  customers_count: 200
-  products_count: 50
-  anomaly_rate: 0.03 # 3% anomalies injected for testing quality rules
+  orders_count: 500
+  customers_count: 100
+  products_count: 30
+  anomaly_rate: 0.05 # 5% anomalies injected for testing quality rules
+
+streaming:
+  kafka_bootstrap_servers: "${KAFKA_BOOTSTRAP_SERVERS:-localhost:9094}"
+  topic: "stream_events"
+  watermark_duration: "2 minutes"
+  window_duration: "1 minute"
+  trigger_interval: "5 seconds"
 
 spark:
   app_name: "EcommercePlatform"
@@ -25,4 +45,3 @@ spark:
   driver_memory: "2g"
   sql:
     shuffle_partitions: 4
-
