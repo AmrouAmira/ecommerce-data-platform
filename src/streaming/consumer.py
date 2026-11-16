@@ -39,10 +39,10 @@ logger = logging.getLogger("stream_consumer")
 
 VALID_EVENT_TYPES = ["view", "add_to_cart", "purchase", "search", "remove_from_cart"]
 
-# Explicit JSON Schema for stream events
+# Explicit JSON Schema for stream events (fields nullable to allow safe capture of malformed payloads)
 EVENT_SCHEMA = StructType([
-    StructField("event_id", StringType(), False),
-    StructField("event_time", StringType(), False),
+    StructField("event_id", StringType(), True),
+    StructField("event_time", StringType(), True),
     StructField("event_type", StringType(), True),
     StructField("product_id", StringType(), True),
     StructField("customer_id_anonymized", StringType(), True),

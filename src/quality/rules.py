@@ -183,3 +183,39 @@ def validate_order_items(
     all_rejects = duplicates_df.unionByName(invalid_df) if duplicates_df.count() > 0 else invalid_df
     return valid_df, all_rejects
 
+
+def validate_order_total_consistency(
+    df_orders: DataFrame,
+    df_order_items: DataFrame,
+    tolerance: float = 0.05,
+) -> Tuple[DataFrame, DataFrame]:
+    """
+    Validate that orders.total_amount matches the sum of its items.
+    
+    Rule:
+    - calculates sum(quantity * unit_price) per order_id
+    - flags orders where abs(total_amount - calculated_total) > tolerance
+      with reject_reason='inconsistent_order_total'
+    
+    Returns:
+        Tuple[DataFrame, DataFrame]: (consistent_orders_df, inconsistent_orders_df)
+    """
+    items_total = df_order_items.groupBy("order_id").agg(
+        F.round(F.sum(F.col("quantity") * F.col("unit_price")), 2).alias("calculated_total")
+    )
+
+    joined = df_orders.join(items_total, on="order_id", how="left")
+
+    condition_consistent = (
+        F.col("calculated_total").isNotNull() &
+        (F.abs(F.col("total_amount") - F.col("calculated_total")) <= tolerance)
+    )
+
+    valid_df = joined.filter(condition_consistent).drop("calculated_total")
+    invalid_df = joined.filter(~condition_consistent) \
+        .withColumn("reject_reason", F.lit("inconsistent_order_total")) \
+        .drop("calculated_total")
+
+    return valid_df, invalid_df
+
+

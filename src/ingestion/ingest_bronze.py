@@ -72,6 +72,7 @@ def ingest_entity(
 
     csv_path = raw_dir / f"{entity}.csv"
     if not csv_path.exists():
+        logger.error("Raw source CSV file not found for entity '%s' at: %s", entity, csv_path)
         raise FileNotFoundError(f"Raw source file not found: {csv_path}")
 
     schema = SCHEMAS[entity]
