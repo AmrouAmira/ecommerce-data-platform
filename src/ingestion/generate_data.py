@@ -182,6 +182,39 @@ def write_csv(data: List[Dict[str, str]], fieldnames: List[str], output_path: Pa
     logger.info("Successfully wrote %d rows to %s", len(data), output_path)
 
 
+def generate_all_data(
+    output_dir: str = "data/raw",
+    num_orders: int = 500,
+    num_customers: int = 100,
+    num_products: int = 30,
+    anomaly_rate: float = 0.05,
+    seed: int = 42,
+) -> Dict[str, int]:
+    """Generate all synthetic data entities and write CSV files to output_dir."""
+    random.seed(seed)
+    out_path = Path(output_dir)
+    out_path.mkdir(parents=True, exist_ok=True)
+
+    customers = generate_customers(num_customers)
+    products, prices = generate_products(num_products)
+    orders, order_items, anomaly_counts = generate_orders_and_items(
+        num_orders, customers, products, prices, anomaly_rate
+    )
+
+    write_csv(customers, ["customer_id", "country"], out_path / "customers.csv")
+    write_csv(products, ["product_id", "product_name", "category"], out_path / "products.csv")
+    write_csv(orders, ["order_id", "customer_id", "order_date", "status", "total_amount"], out_path / "orders.csv")
+    write_csv(order_items, ["order_id", "product_id", "quantity", "unit_price"], out_path / "order_items.csv")
+
+    return {
+        "customers": len(customers),
+        "products": len(products),
+        "orders": len(orders),
+        "order_items": len(order_items),
+        **anomaly_counts,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description="Synthetic E-Commerce Data Generator")
     parser.add_argument("--seed", type=int, default=42, help="Random seed for reproducibility")
