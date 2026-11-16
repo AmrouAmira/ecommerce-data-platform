@@ -112,8 +112,11 @@ Ecommerce_Data_Engineering/
 │       ├── events_aggregated/
 │       └── checkpoints/
 ├── docs/
+│   ├── architecture.md         # Full platform architecture diagram & data flows
 │   ├── dag_architecture.md     # Airflow DAG topology & task specifications
-│   └── recovery_procedure.md   # Failure recovery guide & operator runbook
+│   ├── data_dictionary.md      # Comprehensive data dictionary (all layers)
+│   ├── recovery_procedure.md   # Failure recovery guide & operator runbook
+│   └── relaunch_runbook.md     # Batch & Airflow relaunch runbook
 ├── hadoop/bin/                 # Windows local Hadoop native binaries (winutils.exe, hadoop.dll)
 ├── sql/
 │   ├── schema.sql              # DDL for Gold tables (PostgreSQL / SQLite)
@@ -134,10 +137,12 @@ Ecommerce_Data_Engineering/
 │   │   ├── producer.py
 │   │   └── consumer.py
 │   └── utils/                  # PySpark factory & Windows compatibility
+│       ├── config.py
 │       └── spark_session.py
-├── tests/                      # Pytest automated test suite (17 tests)
+├── tests/                      # Pytest automated test suite (23 tests)
 │   ├── test_ingestion.py
 │   ├── test_quality.py
+│   ├── test_edge_cases.py
 │   ├── test_end_to_end.py
 │   ├── test_dag_failure_recovery.py
 │   └── test_streaming.py
@@ -256,19 +261,45 @@ To run the full pipeline (Ingestion $\to$ Silver $\to$ Gold $\to$ Database) with
 
 ### 3. Run Automated Tests
 ```powershell
-# Run all 17 automated tests
+# Run the complete test suite (23 tests: ingestion, quality, edge cases, DAG recovery, streaming)
 .\.venv\Scripts\python.exe -m pytest tests/ -v
 ```
 
 ---
 
-## 9. Troubleshooting Guide (Windows Specifics)
+## 9. Setup From Scratch (Step-by-Step for New Users)
+
+```powershell
+# 1. Clone the repository
+git clone https://github.com/<your-username>/Ecommerce_Data_Engineering.git
+cd Ecommerce_Data_Engineering
+
+# 2. Create and activate a Python virtual environment
+python -m venv .venv
+.\.venv\Scripts\activate
+
+# 3. Install dependencies
+pip install -r requirements.txt
+
+# 4. Check system environment (Java JDK 11/17, Python, Spark)
+python check_env.py
+
+# 5. Run the complete pipeline in one command
+python run_pipeline.py
+
+# 6. Execute all automated tests
+pytest tests/ -v
+```
+
+---
+
+## 10. Troubleshooting Guide (Windows Specifics)
 
 1. **Hadoop Winutils (`RawLocalFileSystem.setPermission`)**:
    - PySpark on Windows requires `winutils.exe` and `hadoop.dll` when writing Parquet directly to local NTFS disks.
    - The project includes [`src/utils/spark_session.py`](file:///c:/Users/LENOVO/Desktop/Ecommerce_Data_Engineering/src/utils/spark_session.py) which automatically injects `./hadoop/bin` into `PATH` and sets `HADOOP_HOME`.
-2. **PostgreSQL Credentials**:
-   - Copy `.env.example` to `.env` and fill in your local PostgreSQL password:
+2. **PostgreSQL Credentials & Automated Fallback**:
+   - Copy `.env.example` to `.env` and configure your credentials:
      ```ini
      POSTGRES_HOST=localhost
      POSTGRES_PORT=5432
@@ -276,7 +307,24 @@ To run the full pipeline (Ingestion $\to$ Silver $\to$ Gold $\to$ Database) with
      POSTGRES_USER=postgres
      POSTGRES_PASSWORD=your_password
      ```
-   - If PostgreSQL is offline or credentials are not yet configured, [`load_postgres.py`](file:///c:/Users/LENOVO/Desktop/Ecommerce_Data_Engineering/src/loading/load_postgres.py) automatically provides a local SQLite database (`ecommerce.db`) so the full relational and SQL workflow remains verifiable.
+   - If PostgreSQL is offline, [`load_postgres.py`](file:///c:/Users/LENOVO/Desktop/Ecommerce_Data_Engineering/src/loading/load_postgres.py) automatically provides an ACID SQLite database (`ecommerce.db`), guaranteeing end-to-end relational DDL and query execution without downtime.
 3. **Kafka & Airflow Local Execution**:
-   - Under native Windows, Docker Compose is recommended for hosting Apache Airflow and Kafka in KRaft mode (no Zookeeper required).
+   - Docker Compose is recommended for hosting Apache Airflow and Kafka in KRaft mode (no ZooKeeper required).
    - In environments where Docker is unavailable, the platform provides fallback simulation modes (`--simulate` in `producer.py` and direct execution in `consumer.py`), and test mocks in `tests/test_dag_failure_recovery.py`.
+
+---
+
+## 11. Known Limitations & Production Roadmap
+
+1. **Single-Node Spark Master (`local[*]`)**:
+   - *Limitation*: The PoC runs PySpark in local mode on a single workstation.
+   - *Production Evolution*: Migrate to a managed distributed cluster (AWS EMR, Databricks, or Google Cloud Dataproc) with cloud object storage (S3 / GCS / ADLS Gen2) replacing local directories.
+2. **Relational Serving Scaling**:
+   - *Limitation*: A single PostgreSQL instance (or SQLite fallback) is used for the Gold layer.
+   - *Production Evolution*: For enterprise data warehousing with billions of rows, route Gold Parquet tables directly to Snowflake, BigQuery, ClickHouse, or AWS Redshift.
+3. **Streaming Watermark Trigger Semantics**:
+   - *Limitation*: In Spark Structured Streaming file/Parquet sinks, output mode is restricted to `append`, which requires advancing event watermarks before closed windows are flushed to disk.
+   - *Production Evolution*: Use a Delta Lake or Apache Iceberg sink supporting continuous upserts and merge-on-read in `complete` or `update` output modes.
+4. **Airflow Local Executor vs Celery/Kubernetes**:
+   - *Limitation*: The provided Docker Compose stack runs `LocalExecutor`.
+   - *Production Evolution*: Use `KubernetesExecutor` on an EKS/GKE cluster with dynamic pod scaling and secret management via HashiCorp Vault or AWS Secrets Manager.
