@@ -32,15 +32,6 @@ from src.quality.rules import (
     validate_orders,
 )
 from src.streaming.consumer import EVENT_SCHEMA, process_event_stream
-from src.utils.spark_session import get_spark_session
-
-
-@pytest.fixture(scope="session")
-def spark() -> SparkSession:
-    """Session-scoped SparkSession for edge-case unit tests."""
-    session = get_spark_session(app_name="TestEdgeCases")
-    yield session
-    session.stop()
 
 
 # ----------------------------------------------------------------------

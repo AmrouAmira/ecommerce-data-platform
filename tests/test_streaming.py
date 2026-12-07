@@ -24,18 +24,10 @@ from src.streaming.consumer import (
     EVENT_SCHEMA,
     VALID_EVENT_TYPES,
     aggregate_by_window,
+    enrich_with_product_catalog,
     process_event_stream,
 )
 from src.streaming.producer import generate_single_event
-from src.utils.spark_session import get_spark_session
-
-
-@pytest.fixture(scope="session")
-def spark() -> SparkSession:
-    """Session-scoped SparkSession for streaming unit tests."""
-    session = get_spark_session(app_name="TestStreaming")
-    yield session
-    session.stop()
 
 
 def test_producer_event_generation():
@@ -116,3 +108,35 @@ def test_consumer_aggregation_batch(spark: SparkSession):
     view_10_00 = [r for r in results if r["event_type"] == "view" and str(r["window_start"]).startswith("2026-11-15 10:00:00")]
     assert len(view_10_00) == 1
     assert view_10_00[0]["event_count"] == 2
+
+
+def test_stream_static_product_enrichment(spark: SparkSession):
+    """Verify stream-static join enriches events with product catalog details."""
+    products_schema = StructType([
+        StructField("product_id", StringType(), False),
+        StructField("product_name", StringType(), True),
+        StructField("category", StringType(), True),
+    ])
+    products_data = [
+        ("PROD_001", "Smartphone X", "Electronics"),
+        ("PROD_002", "Running Shoes", "Sports"),
+    ]
+    df_products = spark.createDataFrame(products_data, schema=products_schema)
+
+    events_data = [
+        ("evt_1", "2026-11-15 10:00:10", "view", "PROD_001", "CUST_001"),
+        ("evt_2", "2026-11-15 10:00:20", "purchase", "PROD_UNKNOWN", "CUST_002"),
+    ]
+    df_raw = spark.createDataFrame(events_data, schema=EVENT_SCHEMA)
+    df_valid = process_event_stream(df_raw, is_kafka=False)
+    df_enriched = enrich_with_product_catalog(df_valid, df_products)
+
+    enriched_rows = df_enriched.collect()
+    assert len(enriched_rows) == 2
+    row_prod1 = [r for r in enriched_rows if r["product_id"] == "PROD_001"][0]
+    assert row_prod1["category"] == "Electronics"
+    assert row_prod1["product_name"] == "Smartphone X"
+
+    row_unknown = [r for r in enriched_rows if r["product_id"] == "PROD_UNKNOWN"][0]
+    assert row_unknown["category"] == "Uncategorized"
+

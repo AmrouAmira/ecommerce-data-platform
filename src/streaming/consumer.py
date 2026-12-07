@@ -82,25 +82,64 @@ def process_event_stream(
     return df_valid
 
 
-def aggregate_by_window(df_valid: DataFrame) -> DataFrame:
+def enrich_with_product_catalog(
+    df_stream: DataFrame,
+    df_products: Optional[DataFrame] = None,
+) -> DataFrame:
     """
-    Aggregate events by event_type within a 1-minute tumbling window with a 2-minute watermark.
+    Perform a Stream-Static join between stream events and static product catalog.
+    Enriches events with 'product_name' and 'category'.
     """
-    df_windowed = df_valid \
-        .withWatermark("timestamp", "2 minutes") \
-        .groupBy(
-            F.window(F.col("timestamp"), "1 minute"),
-            F.col("event_type"),
+    if df_products is None:
+        return df_stream.withColumn("product_name", F.lit("Unknown Product")) \
+                        .withColumn("category", F.lit("General"))
+
+    static_cat = df_products.select(
+        F.col("product_id"),
+        F.col("product_name"),
+        F.col("category"),
+    )
+
+    df_enriched = df_stream.join(static_cat, on="product_id", how="left") \
+        .withColumn(
+            "category",
+            F.when(F.col("category").isNull() | (F.trim(F.col("category")) == ""), F.lit("Uncategorized"))
+             .otherwise(F.col("category"))
         ) \
-        .count() \
-        .select(
-            F.col("window.start").alias("window_start"),
-            F.col("window.end").alias("window_end"),
-            F.col("event_type"),
-            F.col("count").alias("event_count"),
+        .withColumn(
+            "product_name",
+            F.when(F.col("product_name").isNull() | (F.trim(F.col("product_name")) == ""), F.lit("Unknown Product"))
+             .otherwise(F.col("product_name"))
         )
 
-    return df_windowed
+    return df_enriched
+
+
+def aggregate_by_window(df_valid: DataFrame, include_category: bool = True) -> DataFrame:
+    """
+    Aggregate events within a 1-minute tumbling window with a 2-minute watermark.
+    Groups by window, event_type, and optionally category.
+    """
+    has_cat = include_category and ("category" in df_valid.columns)
+    group_cols = [F.window(F.col("timestamp"), "1 minute"), F.col("event_type")]
+    if has_cat:
+        group_cols.append(F.col("category"))
+
+    df_windowed = df_valid \
+        .withWatermark("timestamp", "2 minutes") \
+        .groupBy(*group_cols) \
+        .count()
+
+    select_cols = [
+        F.col("window.start").alias("window_start"),
+        F.col("window.end").alias("window_end"),
+        F.col("event_type"),
+    ]
+    if has_cat:
+        select_cols.append(F.col("category"))
+    select_cols.append(F.col("count").alias("event_count"))
+
+    return df_windowed.select(*select_cols)
 
 
 def run_streaming_pipeline(
@@ -143,8 +182,19 @@ def run_streaming_pipeline(
             .option("maxFilesPerTrigger", 1) \
             .json(str(sim_path))
 
+    # Load static product catalog for Stream-Static join (SF-04)
+    products_path = Path("data/silver/products")
+    if not products_path.exists() or not list(products_path.glob("*.parquet")):
+        products_path = Path("data/bronze/products")
+
+    df_products_static = None
+    if products_path.exists() and list(products_path.glob("*.parquet")):
+        logger.info("Loading static product catalog for Stream-Static join from: %s", products_path)
+        df_products_static = spark.read.parquet(str(products_path))
+
     df_valid = process_event_stream(raw_stream, is_kafka=is_kafka)
-    df_aggregated = aggregate_by_window(df_valid)
+    df_enriched = enrich_with_product_catalog(df_valid, df_products_static)
+    df_aggregated = aggregate_by_window(df_enriched, include_category=True)
 
     # Sink configuration
     logger.info("Writing streaming aggregations to: %s (Checkpoints: %s)", out_path, chk_path)
